@@ -104,6 +104,16 @@ const { issues } = runChecks('.');
 
 It checks that your **local** files agree with each other. It can't see expo.dev, so it won't know if your `slug` or `projectId` points at a different project than the one on your account — `eas project:info` shows that.
 
+## Sponsors
+
+This tool is free and MIT-licensed. Sponsorship pays for keeping it up to date with new store rules and new React Native / Expo versions.
+
+**[Become the first sponsor →](https://github.com/sponsors/hanif-2000)**
+
+<!-- sponsors -->
+<!-- Sponsor names and logos are listed here. -->
+<!-- /sponsors -->
+
 ## License
 
 MIT © [Hanif Mohammad](https://hanif-2000.github.io)
