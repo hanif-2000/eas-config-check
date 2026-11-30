@@ -1,1 +1,1 @@
-export { runChecks, loadAppConfig } from './checks.js';
+export { runChecks, loadAppConfig, ConfigFileError } from './checks.js';

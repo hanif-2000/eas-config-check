@@ -24,10 +24,10 @@ One project ID copied into the wrong place — `updates.url`, an `EXPO_PUBLIC_PR
 
 ## Example
 
-Real output on a sample project:
+Real output on a sample project (the first line shows the absolute path of the project folder; it is shortened here):
 
 ```text
-eas-config-check · my-app
+eas-config-check · /path/to/my-app
 config: app.json · slug: my-app · owner: acme · projectId: 7f9e2a41-3c6d-4b8e-a1f0-9d8c7b6a5e4f
 
 ✖ ERROR  updates.url points at project 0b3c1f4e-5d2a-4c8b-9e7f-1a2b3c4d5e6f, but extra.eas.projectId is 7f9e2a41-3c6d-4b8e-a1f0-9d8c7b6a5e4f.
@@ -49,31 +49,41 @@ config: app.json · slug: my-app · owner: acme · projectId: 7f9e2a41-3c6d-4b8e
 
 **Project identity**
 - `extra.eas.projectId` is present and a valid UUID
-- `slug` is present and URL-friendly; `owner` is set
-- `ios.bundleIdentifier` and `android.package` are valid (e.g. no `-` in Android package names)
+- `slug` is present and URL-friendly
+- `ios.bundleIdentifier` and `android.package` are set and valid (e.g. no `-` in Android package names). If `platforms` leaves a platform out, that platform's identifier and `runtimeVersion` are not asked for
+- a missing `owner` is reported as info only: it is optional, and Expo falls back to the logged-in account
+- values of the wrong type (`"slug": 123`) are errors; `null` counts as not set
 
 **The same project ID everywhere**
 - `updates.url` (`https://u.expo.dev/<id>`, and it must contain a valid ID)
 - EAS project-ID env variables (`EAS_PROJECT_ID`, `EXPO_PUBLIC_EAS_PROJECT_ID`, `EXPO_PROJECT_ID`, `EXPO_PUBLIC_PROJECT_ID`) in every `eas.json` build profile — an error for `production` and the profiles it extends, a warning for other profiles (they may deliberately target a separate EAS project)
 - the same keys in `.env`, `.env.local`, `.env.production` (errors) and other `.env.*` files (warnings); `.env.example` / `.sample` / `.template` are skipped
-- hard-coded `projectId: '<uuid>'` values in your JS/TS source (e.g. `getExpoPushTokenAsync`). Test files (`__tests__`, `__mocks__`, `e2e`, `*.test.*`, `*.spec.*`) and `app.config.*` are skipped. Silence a deliberate one with `// eas-config-check-ignore` on the same line or the line above.
+- hard-coded project IDs in your JS/TS source:
+  - `projectId: '<uuid>'` / `projectId = '<uuid>'` (e.g. `getExpoPushTokenAsync`), also when the value is on the next line. The name must be exactly `projectId` — `sentryProjectId` or `firebaseProjectId` are not flagged
+  - a constant in the same file that a `projectId:` refers to (`const ID = '<uuid>'` … `{ projectId: ID }`)
+  - a constant named like one of the env keys above (`const EAS_PROJECT_ID = '<uuid>'`)
+  - Skipped: `node_modules`, test code (`__tests__`, `__mocks__`, `e2e`, `*.test.*`, `*.spec.*`), `app.config.*`, dot-folders, and — at the project root only — `ios/`, `android/`, `dist/`, `build/`, `web-build/`, `coverage/`. A folder such as `src/push/ios/` is scanned. A constant imported from another file is not followed.
+  - Silence a deliberate one with `// eas-config-check-ignore` on the same line or the line above.
 
 **EAS Update**
 - `expo-updates` installed but no `updates.url` or `runtimeVersion` (top-level or per platform) — and the reverse; nothing is reported when `updates.enabled` is `false`
 
 **eas.json**
-- valid JSON (comments and trailing commas are fine, as in EAS), `cli.appVersionSource` set, `extends` pointing at profiles that exist (build and submit)
+- valid JSON holding an object (comments and trailing commas are accepted), `cli.appVersionSource` set, `extends` pointing at profiles that exist and not looping back on themselves (build and submit)
 
 **Native projects (when `ios/` or `android/` are committed)**
 - the Xcode **app target**'s `PRODUCT_BUNDLE_IDENTIFIER` in every build configuration matches `ios.bundleIdentifier` (an error for Release, a warning for other configurations; extensions and test targets are ignored; `$(…)` / `${…}` values are skipped)
-- Gradle `applicationId` in `defaultConfig` matches `android.package` (comments are ignored; product flavors and an `applicationId` set from a variable are reported as info)
-- the native expo-updates config — `Expo.plist` `EXUpdatesURL` / `EXUpdatesRuntimeVersion` and the `AndroidManifest.xml` `expo.modules.updates.EXPO_UPDATE_URL` / `EXPO_RUNTIME_VERSION` — matches your project ID and `runtimeVersion`
-- with `appVersionSource: "local"`, `MARKETING_VERSION` / `versionName` match `version`
-- with native folders present, the native values win and `app.json` is ignored until you run prebuild
+- Gradle `applicationId` in `defaultConfig` matches `android.package`. Only `defaultConfig` is read: comments are ignored, product flavors are listed as info and never compared, and an `applicationId` set from a variable or an interpolated string (`"com.acme.${x}"`) is reported as info
+- the native expo-updates config — `Expo.plist` `EXUpdatesURL` / `EXUpdatesRuntimeVersion` and the `AndroidManifest.xml` `expo.modules.updates.EXPO_UPDATE_URL` / `EXPO_RUNTIME_VERSION` (including `@string/` references) — matches your project ID and `runtimeVersion`. XML comments are ignored, and a `${placeholder}` value is skipped
+- `updates.url` is set and `expo-updates` is installed, but the committed native project has no update URL at all (no `EXUpdatesURL` in an `Expo.plist`, no `EXPO_UPDATE_URL` meta-data in `AndroidManifest.xml`) — a warning
+- with `appVersionSource: "local"`, `MARKETING_VERSION` / `versionName` match `version` (`1.2` equals `1.2.0`; `1.0.0-beta` does not equal `1.0.0-rc`)
+
+Why these matter: `expo prebuild` writes these values into the native projects, and a committed `ios/` or `android/` folder keeps its own copy. Editing `app.json` does not change that copy, so the two can drift apart until you run prebuild again or edit the native file. (Some build setups rewrite native values at build time; this tool only compares the files in your repo.)
 
 **Bare React Native and non-EAS projects**
-- with no `eas.json` and no `expo-updates`, a missing `projectId` / `owner` / `eas.json` is reported as info, not an error
+- with no `eas.json` and no `expo-updates`, a missing `projectId` / `eas.json` is reported as info, not an error
 - if `ios.bundleIdentifier` / `android.package` aren't in the app config but the native projects define them, the native IDs are printed instead of a "set it" warning
+- React Native's own `app.json` (`{ "name": …, "displayName": … }` with no `"expo"` object) in a project that has no `expo` dependency, no `eas.json` and no `expo-updates` is not treated as an Expo config: you get one info line, and `slug`, `projectId`, `owner` and the identifiers are not asked for
 
 Results come in three levels: **error** (exit 1), **warning** (exit 1 only with `--strict`) and **info** (never fails).
 
@@ -90,12 +100,17 @@ npx eas-config-check --json
 | Exit code | Meaning |
 | --- | --- |
 | `0` | No errors (warnings allowed unless `--strict`; info never fails) |
-| `1` | Errors found (including an unparseable `app.json` / `eas.json`) |
-| `2` | Usage error, or `--resolve` could not run |
+| `1` | Errors found (including an `app.json` / `eas.json` that is broken or is not an object) |
+| `2` | Usage error (unknown option, the path is not a directory), or `--resolve` could not run |
 
-Without `--resolve`, only static `app.config.json` / `app.json` are read (in that order, like `@expo/config`). If your project only has `app.config.js` / `app.config.ts`, nothing can be checked statically and you get a warning telling you to add `--resolve`.
+Without `--resolve`, only static `app.config.json` / `app.json` are read (in that order, like `@expo/config`). They are parsed as JSON5, as Expo does: comments, trailing commas, unquoted keys and single-quoted strings are fine.
 
-**`--resolve` executes your project code.** It runs `expo config --type public` with the `expo` package installed in your project (found the way Node resolves it, so hoisted monorepo installs work), which evaluates `app.config.js` / `app.config.ts` and anything they import. It never downloads anything: if `expo` isn't installed, it stops with exit code `2` and asks you to install your dependencies first. Only use it on projects you trust.
+A dynamic config (`app.config.js` / `app.config.ts` — the two names Expo looks for) changes what a static run can know:
+
+- **only a dynamic config**: nothing can be checked. You get a warning and the last line says `Nothing could be checked … Re-run with --resolve.` The exit code is still `0` (`1` with `--strict`).
+- **a dynamic config next to `app.json`**: the dynamic file can add or replace anything, so values that are *missing* from `app.json` (slug, projectId, identifiers, `updates.url`, `runtimeVersion`) are reported as info, not as errors. Values that *are* in `app.json` are still checked against each other. The last line says `Partial check … Re-run with --resolve`.
+
+**`--resolve` executes your project code.** It runs `expo config --type public` with the `expo` package installed in your project (found the way Node resolves it, so hoisted monorepo installs work), which evaluates `app.config.js` / `app.config.ts` and anything they import. It never downloads anything: if `expo` isn't installed, it stops with exit code `2` and asks you to install your dependencies first. If the config itself fails to evaluate, it stops with exit code `2` and prints Expo's error message. Only use it on projects you trust.
 
 ### In CI
 
@@ -109,14 +124,19 @@ Without `--resolve`, only static `app.config.json` / `app.json` are read (in tha
 ```js
 import { runChecks } from 'eas-config-check';
 
-const { issues } = runChecks('.');
+const { issues, info } = runChecks('.');            // a relative path is fine
+const resolved = runChecks('.', { resolve: true }); // runs your app.config.js; throws if it cannot
 ```
+
+Each issue is `{ level, id, message, fix, file }`. `info.coverage` is `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. `loadAppConfig` and `ConfigFileError` are exported too, and TypeScript types are included.
 
 ## Limits
 
 It checks that your **local** files agree with each other. It can't see expo.dev, so it won't know if your `slug` or `projectId` points at a different project than the one on your account — `eas project:info` shows that.
 
 `--resolve` evaluates the config with your shell's environment, not with an `eas.json` profile's `env`, so per-profile app variants are only checked for the default environment. Gradle `productFlavors` are listed, not compared.
+
+On iOS, bundle identifiers that come from an `.xcconfig` file or from project-level build settings are not read; only the app target's own build configurations are. If one app target matches `ios.bundleIdentifier` in every configuration, other app targets are not reported.
 
 ## Sponsors
 

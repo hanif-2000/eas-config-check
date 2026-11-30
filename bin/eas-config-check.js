@@ -25,8 +25,8 @@ Options
 
 Exit codes
   0  no errors (warnings allowed unless --strict; info never fails)
-  1  errors found (including unparseable app.json / eas.json)
-  2  usage error, or --resolve could not run`;
+  1  errors found (including an unusable app.json / eas.json)
+  2  usage error (unknown option, not a directory), or --resolve could not run`;
 
 const useColor = () => process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (c) => (s) => (useColor() ? `\x1b[${c}m${s}\x1b[0m` : String(s));
@@ -51,6 +51,7 @@ try {
 
 const dir = path.resolve(o.dir ?? process.cwd());
 if (!fs.existsSync(dir)) { console.error(`eas-config-check: directory not found: ${dir}`); process.exit(2); }
+if (!fs.statSync(dir).isDirectory()) { console.error(`eas-config-check: not a directory: ${dir}\nPass the project folder (the one that contains app.json), not a file.`); process.exit(2); }
 
 let result;
 try {
@@ -82,8 +83,15 @@ if (o.json) {
     if (i.fix) out.push(`         fix: ${i.fix}`);
     out.push('');
   }
-  if (!errors.length && !warnings.length && !infos.length) out.push(green('✔ No problems found.'));
+  // Say so plainly when a dynamic config kept the tool from checking the real values.
+  const dynamicIssue = result.issues.find((i) => i.id === 'dynamic-config');
+  const nothingChecked = info.coverage === 'none' && dynamicIssue;
+  if (nothingChecked) out.push(yellow(bold(`! Nothing could be checked: ${dynamicIssue.file} is a dynamic config. Re-run with --resolve.`)));
+  else if (!errors.length && !warnings.length && !infos.length) out.push(green('✔ No problems found.'));
   else out.push(`${errors.length ? red(`✖ ${errors.length} error${errors.length === 1 ? '' : 's'}`) : green('✔ 0 errors')}${dim(` · ${warnings.length} warning${warnings.length === 1 ? '' : 's'}${infos.length ? ` · ${infos.length} info` : ''}`)}`);
+  if (info.coverage === 'partial') {
+    out.push(yellow(`! Partial check: ${dynamicIssue?.file ?? 'the dynamic config'} can override ${info.configSource}. Re-run with --resolve to check the real values.`));
+  }
   console.log(out.join('\n'));
 }
 

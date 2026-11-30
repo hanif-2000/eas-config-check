@@ -110,7 +110,7 @@ test('CLI: exit codes, --strict and --json', () => {
   const r = run(bad);
   assert.equal(r.status, 1);
   assert.match(r.stdout, /ERROR\s+extra\.eas\.projectId is missing/);
-  const warnOnly = project({ app: { owner: undefined } });
+  const warnOnly = project({ eas: { build: { production: {} } } }); // missing cli.appVersionSource
   assert.equal(run(warnOnly).status, 0);
   assert.equal(run(warnOnly, '--strict').status, 1);
   assert.equal(JSON.parse(run(bad, '--json').stdout).summary.errors, 1);
