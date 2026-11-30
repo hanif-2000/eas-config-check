@@ -16,20 +16,21 @@ Usage
   npx eas-config-check [project-dir] [options]
 
 Options
-  --resolve        Evaluate app.config.js/ts with \`npx expo config\` (runs your config)
+  --resolve        Evaluate app.config.js/ts with the project's own Expo CLI
+                   (runs your config; never downloads Expo)
   --strict         Exit with 1 on warnings too
   --json           Print machine-readable JSON
   -v, --version    Print the version
   -h, --help       Show this help
 
 Exit codes
-  0  no errors (warnings allowed unless --strict)
-  1  errors found
-  2  usage error`;
+  0  no errors (warnings allowed unless --strict; info never fails)
+  1  errors found (including unparseable app.json / eas.json)
+  2  usage error, or --resolve could not run`;
 
 const useColor = () => process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (c) => (s) => (useColor() ? `\x1b[${c}m${s}\x1b[0m` : String(s));
-const red = paint(31); const green = paint(32); const yellow = paint(33); const dim = paint(2); const bold = paint(1);
+const red = paint(31); const green = paint(32); const yellow = paint(33); const cyan = paint(36); const dim = paint(2); const bold = paint(1);
 
 const o = { dir: undefined, resolve: false, strict: false, json: false };
 try {
@@ -61,22 +62,28 @@ try {
 
 const errors = result.issues.filter((i) => i.level === 'error');
 const warnings = result.issues.filter((i) => i.level === 'warning');
+const infos = result.issues.filter((i) => i.level === 'info');
 
 if (o.json) {
-  console.log(JSON.stringify({ project: dir, ...result, summary: { errors: errors.length, warnings: warnings.length } }, null, 2));
+  console.log(JSON.stringify({ project: dir, ...result, summary: { errors: errors.length, warnings: warnings.length, info: infos.length } }, null, 2));
 } else {
   const { info } = result;
   const out = [`${bold('eas-config-check')} ${dim(`· ${dir}`)}`];
   if (info.configSource) out.push(dim(`config: ${info.configSource} · slug: ${info.slug ?? '-'} · owner: ${info.owner ?? '-'} · projectId: ${info.projectId ?? '-'}`));
+  const native = [];
+  if (info.iosNative?.ids?.length) native.push(`ios ${info.iosNative.ids.join(', ')}`);
+  if (info.androidNative?.appId) native.push(`android ${info.androidNative.appId}`);
+  if (native.length) out.push(dim(`native: ${native.join(' · ')}`));
   out.push('');
-  for (const i of [...errors, ...warnings]) {
-    out.push(`${i.level === 'error' ? red('✖ ERROR') : yellow('! WARN ')}  ${i.message}`);
+  const label = { error: red('✖ ERROR'), warning: yellow('! WARN '), info: cyan('i INFO ') };
+  for (const i of [...errors, ...warnings, ...infos]) {
+    out.push(`${label[i.level]}  ${i.message}`);
     if (i.file) out.push(dim(`         ${i.file}`));
     if (i.fix) out.push(`         fix: ${i.fix}`);
     out.push('');
   }
-  if (!errors.length && !warnings.length) out.push(green('✔ No problems found.'));
-  else out.push(`${errors.length ? red(`✖ ${errors.length} error${errors.length === 1 ? '' : 's'}`) : green('✔ 0 errors')}${dim(` · ${warnings.length} warning${warnings.length === 1 ? '' : 's'}`)}`);
+  if (!errors.length && !warnings.length && !infos.length) out.push(green('✔ No problems found.'));
+  else out.push(`${errors.length ? red(`✖ ${errors.length} error${errors.length === 1 ? '' : 's'}`) : green('✔ 0 errors')}${dim(` · ${warnings.length} warning${warnings.length === 1 ? '' : 's'}${infos.length ? ` · ${infos.length} info` : ''}`)}`);
   console.log(out.join('\n'));
 }
 
