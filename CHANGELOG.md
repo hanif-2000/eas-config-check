@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- npm homepage and README now link to [LightCode](https://lightcode.in). No code changes.
+
 ## 0.2.0
 
 Fewer false alarms on real projects, and a few mismatches that 0.1.0 missed.
