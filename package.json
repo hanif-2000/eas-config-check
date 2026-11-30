@@ -1,11 +1,15 @@
 {
   "name": "eas-config-check",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Catch Expo / EAS config mismatches — projectId, slug, bundle IDs, updates URL, eas.json profiles and native ios/android projects — before they break a build, an update or push notifications.",
   "type": "module",
   "bin": { "eas-config-check": "bin/eas-config-check.js" },
-  "exports": "./src/index.js",
-  "files": ["bin", "src", "README.md", "LICENSE"],
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": { "types": "./src/index.d.ts", "default": "./src/index.js" },
+    "./package.json": "./package.json"
+  },
+  "files": ["bin", "src", "README.md", "CHANGELOG.md", "LICENSE"],
   "scripts": { "test": "node --test" },
   "engines": { "node": ">=18" },
   "keywords": ["expo", "eas", "eas-build", "eas-update", "react-native", "app.json", "eas.json", "projectId", "push-notifications", "expo-updates", "lint", "cli"],

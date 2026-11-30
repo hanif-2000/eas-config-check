@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.3.0
+
+An independent audit of 0.2.1 found false failures, false passes and one crash. All are fixed, each with a regression test.
+
+### Fixed false failures
+- **`app.json` / `app.config.json` are parsed as JSON5**, as Expo does: unquoted keys, single-quoted strings, hex numbers and so on no longer report `invalid-app-config`. (`eas.json` still accepts JSON with comments and trailing commas, as before.)
+- **A dynamic config next to `app.json`**: values missing from `app.json` (slug, projectId, owner, identifiers, `updates.url`, `runtimeVersion`) are info, not errors, because `app.config.js` / `.ts` may set them. Values that are present are still compared.
+- **Hard-coded ID scan** only matches the exact name `projectId`. `sentryProjectId`, `firebaseProjectId`, `my_projectId` are no longer flagged.
+- **React Native's own `app.json`** (no `"expo"` object, no `expo` dependency, no EAS) is reported with one info line instead of `missing-slug` and "set it" warnings.
+- **Android `applicationId`** is read from `defaultConfig` only. A project whose IDs live in `productFlavors` no longer gets a mismatch error for its first flavor, and an interpolated value (`"com.acme.${x}"`) is info, not a mismatch.
+- **`AndroidManifest.xml`**: commented-out `<meta-data>` tags are ignored, and a `${placeholder}` value is skipped instead of being compared as text. XML comments are ignored in `Expo.plist` and `strings.xml` too.
+- **`app.config.mjs` / `app.config.cjs`** are no longer treated as dynamic configs; Expo only looks for `app.config.ts` and `app.config.js`.
+- **`platforms`** is respected: an Android-only project is not asked for `ios.bundleIdentifier` or an iOS `runtimeVersion`, and the reverse.
+- **A missing `owner` is info** (was a warning in EAS projects). It is optional, and `--strict` no longer fails on it.
+
+### Fixed false passes
+- Hard-coded ID scan now finds: a value on the line after `projectId:`, a same-file constant that `projectId:` refers to, constants named `EAS_PROJECT_ID` / `EXPO_PROJECT_ID` / `EXPO_PUBLIC_EAS_PROJECT_ID` / `EXPO_PUBLIC_PROJECT_ID`, and files in source folders named `ios`, `android`, `build`, `dist` (these names are now skipped at the project root only).
+- `AndroidManifest.xml` attributes in single quotes are read.
+- A `}` inside a single-quoted Gradle string no longer ends `defaultConfig` early.
+- Version comparison no longer treats `1.0.0-beta` and `1.0.0-rc`, or `1.0.0.1` and `1.0.0.2`, as equal.
+- `"slug": 123` and other non-string values are errors.
+
+### Fixed crashes and messages
+- An `app.json` that holds `null`, an array or a string is reported as `invalid-app-config` (exit 1) instead of crashing with exit 2. The same for `eas.json` (`invalid-eas-json`).
+- `runChecks('.', { resolve: true })` works with a relative directory. It used to claim that `expo` was not installed.
+- When `--resolve` fails, the message now contains Expo's own error instead of only "Command failed".
+- Passing a file instead of a folder is a usage error (exit 2).
+- `"bundleIdentifier": null` counts as not set instead of `"null" is not a valid … identifier`.
+
+### New checks
+- **Native project without an update URL**: `updates.url` is set and `expo-updates` is installed, but the committed `ios/` has no `EXUpdatesURL` in an `Expo.plist`, or `AndroidManifest.xml` has no `expo.modules.updates.EXPO_UPDATE_URL` — a warning (`ios-native-updates-missing` / `android-native-updates-missing`).
+- **`extends` loops** in `eas.json` build and submit profiles are an error (`extends-cycle`).
+
+### Changed
+- Results carry `info.coverage`: `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. The human output ends with a `Partial check …` or `Nothing could be checked …` line in those cases. Exit codes are unchanged.
+- Fix hints no longer say "the native project wins". They now say what the tool can see: the committed native project has its own copy of the value, and editing `app.json` does not change it.
+- `ConfigFileError` is exported, TypeScript types are included, `package.json` is reachable through `exports`, and `CHANGELOG.md` ships in the package.
+
 ## 0.2.1
 
 - npm homepage and README now link to [LightCode](https://lightcode.in). No code changes.
