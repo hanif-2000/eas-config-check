@@ -18,6 +18,8 @@ Catch Expo / EAS config mismatches **before** they break a build, an OTA update 
 npx eas-config-check
 ```
 
+**No terminal handy?** Drop your project folder into the **[browser version at lightcode.in/tools/eas-config-check](https://lightcode.in/tools/eas-config-check)** — the same checks, run on your computer with nothing uploaded. (Evaluating a dynamic `app.config.js` with `--resolve` needs this CLI.)
+
 One project ID copied into the wrong place — `updates.url`, an `EXPO_PUBLIC_PROJECT_ID` in `eas.json`, a `getExpoPushTokenAsync({ projectId })` call — and updates or push tokens quietly go to a different project. A bundle identifier that differs between `app.json` and the committed `ios/` folder means your change is silently ignored. This tool checks all of that in one go.
 
 > Not the same as [`expo-doctor`](https://www.npmjs.com/package/expo-doctor), which checks dependency versions. `eas-config-check` checks that your project's **identity and build config agree with each other** — run both.

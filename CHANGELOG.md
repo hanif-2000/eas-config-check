@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1
+
+### Docs
+- README links the browser version of the checks, [lightcode.in/tools/eas-config-check](https://lightcode.in/tools/eas-config-check): the same code, run locally in the browser with no upload.
+
 ## 0.3.0
 
 An independent audit of 0.2.1 found false failures, false passes and one crash. All are fixed, each with a regression test.
