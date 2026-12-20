@@ -4,7 +4,7 @@
 > ### 💼 Built by Hanif Mohammad — React Native & full-stack developer
 > **Top Rated Plus on Upwork · 100% Job Success.** Need a React Native / Expo app built, fixed, or shipped reliably?
 >
-> **[→ Hire me on Upwork](https://www.upwork.com/freelancers/~01b46f78c173c3ba9b)**  ·  **[→ Portfolio](https://hanif-2000.github.io)**  ·  **[→ LightCode](https://lightcode.in)**
+> **[→ Hire me on Upwork](https://www.upwork.com/freelancers/~01b46f78c173c3ba9b)**  ·  **[→ Portfolio](https://hanif-2000.github.io?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check)**  ·  **[→ LightCode](https://lightcode.in?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check)**
 >
 > **🛠 Fix it for me:** EAS build or update config broken? I'll fix it at a fixed price (from $99), usually within 48 hours. **[Message me on Upwork](https://www.upwork.com/freelancers/~01b46f78c173c3ba9b)**.
 >
@@ -18,7 +18,7 @@ Catch Expo / EAS config mismatches **before** they break a build, an OTA update 
 npx eas-config-check
 ```
 
-**No terminal handy?** Drop your project folder into the **[browser version at lightcode.in/tools/eas-config-check](https://lightcode.in/tools/eas-config-check)** — the same checks, run on your computer with nothing uploaded. (Evaluating a dynamic `app.config.js` with `--resolve` needs this CLI.)
+**No terminal handy?** Drop your project folder into the **[browser version at lightcode.in/tools/eas-config-check](https://lightcode.in/tools/eas-config-check?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check)** — the same checks, run on your computer with nothing uploaded. (Evaluating a dynamic `app.config.js` with `--resolve` needs this CLI.)
 
 One project ID copied into the wrong place — `updates.url`, an `EXPO_PUBLIC_PROJECT_ID` in `eas.json`, a `getExpoPushTokenAsync({ projectId })` call — and updates or push tokens quietly go to a different project. A bundle identifier that differs between `app.json` and the committed `ios/` folder means your change is silently ignored. This tool checks all of that in one go.
 
@@ -143,12 +143,12 @@ On iOS, bundle identifiers that come from an `.xcconfig` file or from project-le
 ## More packages by Hanif Mohammad
 
 - [rn-firebase-notifications-kit](https://www.npmjs.com/package/rn-firebase-notifications-kit) — Firebase push notifications for React Native in two calls, plus a doctor command that checks your native setup.
-- [rn-16kb-check](https://www.npmjs.com/package/rn-16kb-check) — Check APK/AAB builds for Google Play's 16 KB page size requirement and name the package behind each failing library. Also [runs in the browser](https://lightcode.in/tools/16kb-check).
+- [rn-16kb-check](https://www.npmjs.com/package/rn-16kb-check) — Check APK/AAB builds for Google Play's 16 KB page size requirement and name the package behind each failing library. Also [runs in the browser](https://lightcode.in/tools/16kb-check?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check).
 - [rn-privacy-manifest-check](https://www.npmjs.com/package/rn-privacy-manifest-check) — Find which packages use Apple's required-reason APIs and check your PrivacyInfo.xcprivacy declares them.
 - [use-timezone-overlap](https://www.npmjs.com/package/use-timezone-overlap) — A React / React Native hook that shows your working hours in the visitor's time zone.
 - [react-native-step-loader](https://www.npmjs.com/package/react-native-step-loader) — A blocking modal for multi-step async work, with progress, slow-step warnings and retry from the failed step.
 
-All packages, with download counts: [hanif-2000.github.io/open-source](https://hanif-2000.github.io/open-source/). Built by [LightCode](https://lightcode.in).
+All packages, with download counts: [hanif-2000.github.io/open-source](https://hanif-2000.github.io/open-source/?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check). Built by [LightCode](https://lightcode.in?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check).
 
 ## Sponsors
 
@@ -162,4 +162,4 @@ This tool is free and MIT-licensed. Sponsorship pays for keeping it up to date w
 
 ## License
 
-MIT © [Hanif Mohammad](https://hanif-2000.github.io)
+MIT © [Hanif Mohammad](https://hanif-2000.github.io?utm_source=npm&utm_medium=readme&utm_campaign=eas-config-check)
