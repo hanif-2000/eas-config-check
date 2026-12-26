@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.3.5
+
+A code review of 0.3.4 found false warnings, missed mismatches and one case of cut-off output. All are fixed, each with a regression test.
+
+### Fixed
+
+- **iOS version check no longer warns on every prebuilt project.** `expo prebuild` writes `version` into `Info.plist` (`CFBundleShortVersionString`) and leaves `MARKETING_VERSION = 1.0` in the Xcode project. The check now reads `Info.plist` first and only uses `MARKETING_VERSION` when the plist points at it or cannot be found. The message says which file the value came from. A stale `Info.plist` is now caught too.
+- **`ios.version` / `android.version` are used when set**, as Expo does, instead of always comparing the top-level `version`.
+- **`eas.json` written as JSON5, or saved with a UTF-8 BOM, is no longer reported as broken.** EAS CLI accepts both.
+- **`--json` output is no longer cut off at 64 KB when piped** (`eas-config-check --json | jq`). The CLI now sets the exit code and lets Node finish writing instead of exiting right after printing.
+- **Project-ID env variables are checked on the env a build really gets.** The `extends` chain is merged the way EAS CLI merges it and the profile's `ios` / `android` block is applied, so an ID under `build.production.ios.env` is now checked, and a parent value that `production` replaces is no longer an error (it is listed as info). Messages name the profile and platform block where the value is written, and the builds it applies to.
+- **`package.json` with a UTF-8 BOM is read.** One that cannot be parsed now gives a warning, instead of the tool quietly assuming `expo-updates` is not installed.
+- **Commented-out code is no longer flagged as a hard-coded project ID.** `//` inside strings and URLs is left alone, and `// eas-config-check-ignore` still works.
+- **Gradle:** `applicationId("com.acme.app")` is read as a value (it was reported as "set from a variable"), and the word `"applicationId"` inside a `buildConfigField` line is no longer mistaken for the setting. The same goes for `versionName`.
+- **JSON5:** an unquoted key written with a `\uXXXX` escape and a `//` comment ended by a Unicode line separator are accepted in `app.json`.
+- `runtimeVersion` set while `expo-updates` is not installed is now a warning, as the README said.
+- `owner` and `version` of the wrong type (`"version": 1.2`) are now errors, as the README said for every value.
+
+### Docs
+
+- README: the env-file list includes `.env.production.local`; usage and `--resolve` failures print plain text on stderr even with `--json`. Types: `Issue.file` can be `"expo config"`, and `info.iosNative.versionSources` says where each iOS version was read.
+
 ## 0.3.4
 
 ### Docs
