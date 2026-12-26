@@ -6,7 +6,10 @@ export interface Issue {
   id: string;
   message: string;
   fix?: string;
-  /** Project-relative file, sometimes with ":line". */
+  /**
+   * Project-relative file (with the platform's path separator), sometimes with ":line".
+   * With `resolve`, a finding about the evaluated config has "expo config" here.
+   */
   file?: string;
 }
 
@@ -22,7 +25,15 @@ export interface CheckInfo {
   projectId?: unknown;
   slug?: unknown;
   owner?: unknown;
-  iosNative?: { file: string; ids: string[]; versions: string[]; [key: string]: unknown };
+  iosNative?: {
+    file: string;
+    ids: string[];
+    /** Version(s) the app target(s) ship with: Info.plist CFBundleShortVersionString, else MARKETING_VERSION. */
+    versions: string[];
+    /** Where each version was read from. */
+    versionSources?: { version: string; file: string; key: 'CFBundleShortVersionString' | 'MARKETING_VERSION' }[];
+    [key: string]: unknown;
+  };
   androidNative?: { file: string; appId: string | null; versionName: string | null; [key: string]: unknown };
 }
 

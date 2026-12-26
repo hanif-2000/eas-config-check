@@ -56,31 +56,32 @@ config: app.json · slug: my-app · owner: acme · projectId: 7f9e2a41-3c6d-4b8e
 - `slug` is present and URL-friendly
 - `ios.bundleIdentifier` and `android.package` are set and valid (e.g. no `-` in Android package names). If `platforms` leaves a platform out, that platform's identifier and `runtimeVersion` are not asked for
 - a missing `owner` is reported as info only: it is optional, and Expo falls back to the logged-in account
-- values of the wrong type (`"slug": 123`) are errors; `null` counts as not set
+- values of the wrong type (`"slug": 123`, `"owner": 123`, `"version": 1.2`) are errors; `null` counts as not set
 
 **The same project ID everywhere**
 - `updates.url` (`https://u.expo.dev/<id>`, and it must contain a valid ID)
-- EAS project-ID env variables (`EAS_PROJECT_ID`, `EXPO_PUBLIC_EAS_PROJECT_ID`, `EXPO_PROJECT_ID`, `EXPO_PUBLIC_PROJECT_ID`) in every `eas.json` build profile — an error for `production` and the profiles it extends, a warning for other profiles (they may deliberately target a separate EAS project)
-- the same keys in `.env`, `.env.local`, `.env.production` (errors) and other `.env.*` files (warnings); `.env.example` / `.sample` / `.template` are skipped
+- EAS project-ID env variables (`EAS_PROJECT_ID`, `EXPO_PUBLIC_EAS_PROJECT_ID`, `EXPO_PROJECT_ID`, `EXPO_PUBLIC_PROJECT_ID`) in every `eas.json` build profile, resolved the way EAS CLI does it: the `extends` chain is merged (a child's value replaces its parent's), then the profile's `ios` / `android` block is applied. A wrong value that reaches a `production` build is an error; one that only reaches other profiles is a warning (they may deliberately target a separate EAS project); one in a parent profile that every child replaces is info. The message names the profile (and platform block) where the value is written and the builds it applies to
+- the same keys in `.env`, `.env.local`, `.env.production`, `.env.production.local` (errors) and other `.env.*` files (warnings); `.env.example` / `.sample` / `.template` are skipped
 - hard-coded project IDs in your JS/TS source:
-  - `projectId: '<uuid>'` / `projectId = '<uuid>'` (e.g. `getExpoPushTokenAsync`), also when the value is on the next line. The name must be exactly `projectId` — `sentryProjectId` or `firebaseProjectId` are not flagged
+  - `projectId: '<uuid>'` / `projectId = '<uuid>'` (e.g. `getExpoPushTokenAsync`), also when the value is on the next line. Commented-out code is not searched. The name must be exactly `projectId` — `sentryProjectId` or `firebaseProjectId` are not flagged
   - a constant in the same file that a `projectId:` refers to (`const ID = '<uuid>'` … `{ projectId: ID }`)
   - a constant named like one of the env keys above (`const EAS_PROJECT_ID = '<uuid>'`)
   - Skipped: `node_modules`, test code (`__tests__`, `__mocks__`, `e2e`, `*.test.*`, `*.spec.*`), `app.config.*`, dot-folders, and — at the project root only — `ios/`, `android/`, `dist/`, `build/`, `web-build/`, `coverage/`. A folder such as `src/push/ios/` is scanned. A constant imported from another file is not followed.
   - Silence a deliberate one with `// eas-config-check-ignore` on the same line or the line above.
 
 **EAS Update**
-- `expo-updates` installed but no `updates.url` or `runtimeVersion` (top-level or per platform) — and the reverse; nothing is reported when `updates.enabled` is `false`
+- `expo-updates` installed but no `updates.url` or `runtimeVersion` (top-level or per platform) — and the reverse (`updates.url` or `runtimeVersion` set, `expo-updates` not installed); nothing is reported when `updates.enabled` is `false`
+- a `package.json` that cannot be parsed is a warning, and the checks that need to know whether `expo-updates` is installed are skipped instead of assuming it is not
 
 **eas.json**
-- valid JSON holding an object (comments and trailing commas are accepted), `cli.appVersionSource` set, `extends` pointing at profiles that exist and not looping back on themselves (build and submit)
+- valid JSON or JSON5 holding an object (EAS CLI reads JSON5 too: comments, trailing commas, unquoted keys, single quotes; a UTF-8 BOM is fine), `cli.appVersionSource` set, `extends` pointing at profiles that exist and not looping back on themselves (build and submit)
 
 **Native projects (when `ios/` or `android/` are committed)**
 - the Xcode **app target**'s `PRODUCT_BUNDLE_IDENTIFIER` in every build configuration matches `ios.bundleIdentifier` (an error for Release, a warning for other configurations; extensions and test targets are ignored; `$(…)` / `${…}` values are skipped)
-- Gradle `applicationId` in `defaultConfig` matches `android.package`. Only `defaultConfig` is read: comments are ignored, product flavors are listed as info and never compared, and an `applicationId` set from a variable or an interpolated string (`"com.acme.${x}"`) is reported as info
+- Gradle `applicationId` in `defaultConfig` matches `android.package`. Only `defaultConfig` is read, in any of the forms `applicationId "…"`, `applicationId = "…"` and `applicationId("…")`: comments are ignored, product flavors are listed as info and never compared, and an `applicationId` set from a variable or an interpolated string (`"com.acme.${x}"`) is reported as info
 - the native expo-updates config — `Expo.plist` `EXUpdatesURL` / `EXUpdatesRuntimeVersion` and the `AndroidManifest.xml` `expo.modules.updates.EXPO_UPDATE_URL` / `EXPO_RUNTIME_VERSION` (including `@string/` references) — matches your project ID and `runtimeVersion`. XML comments are ignored, and a `${placeholder}` value is skipped
 - `updates.url` is set and `expo-updates` is installed, but the committed native project has no update URL at all (no `EXUpdatesURL` in an `Expo.plist`, no `EXPO_UPDATE_URL` meta-data in `AndroidManifest.xml`) — a warning
-- with `appVersionSource: "local"`, `MARKETING_VERSION` / `versionName` match `version` (`1.2` equals `1.2.0`; `1.0.0-beta` does not equal `1.0.0-rc`)
+- with `appVersionSource: "local"`, the native version matches `version` — or `ios.version` / `android.version` when set, as in Expo (`1.2` equals `1.2.0`; `1.0.0-beta` does not equal `1.0.0-rc`). On iOS the version is read from the app target's `Info.plist` (`CFBundleShortVersionString`), which is where `expo prebuild` writes it; `MARKETING_VERSION` is used when the plist refers to it (`$(MARKETING_VERSION)`) or cannot be found. On Android it is `versionName` in `defaultConfig`
 
 Why these matter: `expo prebuild` writes these values into the native projects, and a committed `ios/` or `android/` folder keeps its own copy. Editing `app.json` does not change that copy, so the two can drift apart until you run prebuild again or edit the native file. (Some build setups rewrite native values at build time; this tool only compares the files in your repo.)
 
@@ -105,7 +106,7 @@ npx eas-config-check --json
 | --- | --- |
 | `0` | No errors (warnings allowed unless `--strict`; info never fails) |
 | `1` | Errors found (including an `app.json` / `eas.json` that is broken or is not an object) |
-| `2` | Usage error (unknown option, the path is not a directory), or `--resolve` could not run |
+| `2` | Usage error (unknown option, the path is not a directory), or `--resolve` could not run. The message goes to stderr as plain text, also with `--json` |
 
 Without `--resolve`, only static `app.config.json` / `app.json` are read (in that order, like `@expo/config`). They are parsed as JSON5, as Expo does: comments, trailing commas, unquoted keys and single-quoted strings are fine.
 
@@ -132,7 +133,7 @@ const { issues, info } = runChecks('.');            // a relative path is fine
 const resolved = runChecks('.', { resolve: true }); // runs your app.config.js; throws if it cannot
 ```
 
-Each issue is `{ level, id, message, fix, file }`. `info.coverage` is `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. `loadAppConfig` and `ConfigFileError` are exported too, and TypeScript types are included.
+Each issue is `{ level, id, message, fix, file }` (`file` is relative to the project, or `"expo config"` for a value that came from `--resolve`). `info.coverage` is `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. `loadAppConfig` and `ConfigFileError` are exported too, and TypeScript types are included.
 
 ## Limits
 

@@ -5,6 +5,8 @@
 
 const WHITESPACE = /[\s\uFEFF\u00A0\u2028\u2029]/;
 const IDENTIFIER = /[$_\p{L}\p{Nl}][$_\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\u200C\u200D]*/uy;
+const IDENTIFIER_PART = /[$_\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\u200C\u200D]+/uy;
+const UNICODE_ESCAPE = /\\u([0-9a-fA-F]{4})/y;
 const NUMBER = /[+-]?(?:Infinity|NaN|0[xX][0-9a-fA-F]+|(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)(?![$\w])/y;
 const LITERAL = /(?:true|false|null)(?![$\w])/y;
 const SIMPLE_ESCAPES = { n: '\n', r: '\r', t: '\t', b: '\b', f: '\f', v: '\v', 0: '\0' };
@@ -25,7 +27,7 @@ export function parseJson5(text) {
       const c = text[i];
       if (c !== undefined && WHITESPACE.test(c)) i++;
       else if (c === '/' && text[i + 1] === '/') {
-        while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i++;
+        while (i < text.length && !'\n\r\u2028\u2029'.includes(text[i])) i++;
       } else if (c === '/' && text[i + 1] === '*') {
         const end = text.indexOf('*/', i + 2);
         if (end === -1) { i = text.length; fail('Unterminated comment'); }
@@ -39,6 +41,19 @@ export function parseJson5(text) {
     const m = re.exec(text);
     if (m) i += m[0].length;
     return m?.[0];
+  };
+
+  // An unquoted key; any of its characters may be written as a \uXXXX escape.
+  const identifier = () => {
+    let out = '';
+    for (;;) {
+      UNICODE_ESCAPE.lastIndex = i;
+      const esc = UNICODE_ESCAPE.exec(text);
+      if (esc) { out += String.fromCharCode(parseInt(esc[1], 16)); i += esc[0].length; continue; }
+      const part = sticky(out === '' ? IDENTIFIER : IDENTIFIER_PART);
+      if (part === undefined) return out === '' ? undefined : out;
+      out += part;
+    }
   };
 
   const string = () => {
@@ -73,7 +88,7 @@ export function parseJson5(text) {
       for (;;) {
         skip();
         if (text[i] === '}') { i++; return obj; }
-        const key = text[i] === '"' || text[i] === "'" ? string() : sticky(IDENTIFIER);
+        const key = text[i] === '"' || text[i] === "'" ? string() : identifier();
         if (key === undefined) unexpected();
         skip();
         if (text[i] !== ':') unexpected();

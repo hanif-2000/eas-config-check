@@ -32,67 +32,76 @@ const useColor = () => process.stdout.isTTY && !process.env.NO_COLOR;
 const paint = (c) => (s) => (useColor() ? `\x1b[${c}m${s}\x1b[0m` : String(s));
 const red = paint(31); const green = paint(32); const yellow = paint(33); const cyan = paint(36); const dim = paint(2); const bold = paint(1);
 
-const o = { dir: undefined, resolve: false, strict: false, json: false };
-try {
-  for (const a of process.argv.slice(2)) {
-    if (a === '-h' || a === '--help') { console.log(HELP); process.exit(0); }
-    else if (a === '-v' || a === '--version') { console.log(version); process.exit(0); }
-    else if (a === '--resolve') o.resolve = true;
-    else if (a === '--strict') o.strict = true;
-    else if (a === '--json') o.json = true;
-    else if (a.startsWith('-')) throw new Error(`Unknown option: ${a}`);
-    else if (!o.dir) o.dir = a;
-    else throw new Error(`Unexpected argument: ${a}`);
+/**
+ * Returns the exit code. Nothing here calls process.exit(): the code is set as
+ * process.exitCode and Node ends on its own, so output that is still on its way to a
+ * pipe (`--json | jq`) is never cut off.
+ */
+function main(argv) {
+  const o = { dir: undefined, resolve: false, strict: false, json: false };
+  try {
+    for (const a of argv) {
+      if (a === '-h' || a === '--help') { console.log(HELP); return 0; }
+      else if (a === '-v' || a === '--version') { console.log(version); return 0; }
+      else if (a === '--resolve') o.resolve = true;
+      else if (a === '--strict') o.strict = true;
+      else if (a === '--json') o.json = true;
+      else if (a.startsWith('-')) throw new Error(`Unknown option: ${a}`);
+      else if (!o.dir) o.dir = a;
+      else throw new Error(`Unexpected argument: ${a}`);
+    }
+  } catch (err) {
+    console.error(`${err.message}\n\nRun eas-config-check --help for usage.`);
+    return 2;
   }
-} catch (err) {
-  console.error(`${err.message}\n\nRun eas-config-check --help for usage.`);
-  process.exit(2);
-}
 
-const dir = path.resolve(o.dir ?? process.cwd());
-if (!fs.existsSync(dir)) { console.error(`eas-config-check: directory not found: ${dir}`); process.exit(2); }
-if (!fs.statSync(dir).isDirectory()) { console.error(`eas-config-check: not a directory: ${dir}\nPass the project folder (the one that contains app.json), not a file.`); process.exit(2); }
+  const dir = path.resolve(o.dir ?? process.cwd());
+  if (!fs.existsSync(dir)) { console.error(`eas-config-check: directory not found: ${dir}`); return 2; }
+  if (!fs.statSync(dir).isDirectory()) { console.error(`eas-config-check: not a directory: ${dir}\nPass the project folder (the one that contains app.json), not a file.`); return 2; }
 
-let result;
-try {
-  result = runChecks(dir, { resolve: o.resolve });
-} catch (err) {
-  console.error(`eas-config-check: ${err.message}`);
-  process.exit(2);
-}
+  let result;
+  try {
+    result = runChecks(dir, { resolve: o.resolve });
+  } catch (err) {
+    console.error(`eas-config-check: ${err.message}`);
+    return 2;
+  }
 
-const errors = result.issues.filter((i) => i.level === 'error');
-const warnings = result.issues.filter((i) => i.level === 'warning');
-const infos = result.issues.filter((i) => i.level === 'info');
+  const errors = result.issues.filter((i) => i.level === 'error');
+  const warnings = result.issues.filter((i) => i.level === 'warning');
+  const infos = result.issues.filter((i) => i.level === 'info');
 
-if (o.json) {
-  console.log(JSON.stringify({ project: dir, ...result, summary: { errors: errors.length, warnings: warnings.length, info: infos.length } }, null, 2));
-} else {
-  const { info } = result;
-  const out = [`${bold('eas-config-check')} ${dim(`· ${dir}`)}`];
-  if (info.configSource) out.push(dim(`config: ${info.configSource} · slug: ${info.slug ?? '-'} · owner: ${info.owner ?? '-'} · projectId: ${info.projectId ?? '-'}`));
-  const native = [];
-  if (info.iosNative?.ids?.length) native.push(`ios ${info.iosNative.ids.join(', ')}`);
-  if (info.androidNative?.appId) native.push(`android ${info.androidNative.appId}`);
-  if (native.length) out.push(dim(`native: ${native.join(' · ')}`));
-  out.push('');
-  const label = { error: red('✖ ERROR'), warning: yellow('! WARN '), info: cyan('i INFO ') };
-  for (const i of [...errors, ...warnings, ...infos]) {
-    out.push(`${label[i.level]}  ${i.message}`);
-    if (i.file) out.push(dim(`         ${i.file}`));
-    if (i.fix) out.push(`         fix: ${i.fix}`);
+  if (o.json) {
+    console.log(JSON.stringify({ project: dir, ...result, summary: { errors: errors.length, warnings: warnings.length, info: infos.length } }, null, 2));
+  } else {
+    const { info } = result;
+    const out = [`${bold('eas-config-check')} ${dim(`· ${dir}`)}`];
+    if (info.configSource) out.push(dim(`config: ${info.configSource} · slug: ${info.slug ?? '-'} · owner: ${info.owner ?? '-'} · projectId: ${info.projectId ?? '-'}`));
+    const native = [];
+    if (info.iosNative?.ids?.length) native.push(`ios ${info.iosNative.ids.join(', ')}`);
+    if (info.androidNative?.appId) native.push(`android ${info.androidNative.appId}`);
+    if (native.length) out.push(dim(`native: ${native.join(' · ')}`));
     out.push('');
+    const label = { error: red('✖ ERROR'), warning: yellow('! WARN '), info: cyan('i INFO ') };
+    for (const i of [...errors, ...warnings, ...infos]) {
+      out.push(`${label[i.level]}  ${i.message}`);
+      if (i.file) out.push(dim(`         ${i.file}`));
+      if (i.fix) out.push(`         fix: ${i.fix}`);
+      out.push('');
+    }
+    // Say so plainly when a dynamic config kept the tool from checking the real values.
+    const dynamicIssue = result.issues.find((i) => i.id === 'dynamic-config');
+    const nothingChecked = info.coverage === 'none' && dynamicIssue;
+    if (nothingChecked) out.push(yellow(bold(`! Nothing could be checked: ${dynamicIssue.file} is a dynamic config. Re-run with --resolve.`)));
+    else if (!errors.length && !warnings.length && !infos.length) out.push(green('✔ No problems found.'));
+    else out.push(`${errors.length ? red(`✖ ${errors.length} error${errors.length === 1 ? '' : 's'}`) : green('✔ 0 errors')}${dim(` · ${warnings.length} warning${warnings.length === 1 ? '' : 's'}${infos.length ? ` · ${infos.length} info` : ''}`)}`);
+    if (info.coverage === 'partial') {
+      out.push(yellow(`! Partial check: ${dynamicIssue?.file ?? 'the dynamic config'} can override ${info.configSource}. Re-run with --resolve to check the real values.`));
+    }
+    console.log(out.join('\n'));
   }
-  // Say so plainly when a dynamic config kept the tool from checking the real values.
-  const dynamicIssue = result.issues.find((i) => i.id === 'dynamic-config');
-  const nothingChecked = info.coverage === 'none' && dynamicIssue;
-  if (nothingChecked) out.push(yellow(bold(`! Nothing could be checked: ${dynamicIssue.file} is a dynamic config. Re-run with --resolve.`)));
-  else if (!errors.length && !warnings.length && !infos.length) out.push(green('✔ No problems found.'));
-  else out.push(`${errors.length ? red(`✖ ${errors.length} error${errors.length === 1 ? '' : 's'}`) : green('✔ 0 errors')}${dim(` · ${warnings.length} warning${warnings.length === 1 ? '' : 's'}${infos.length ? ` · ${infos.length} info` : ''}`)}`);
-  if (info.coverage === 'partial') {
-    out.push(yellow(`! Partial check: ${dynamicIssue?.file ?? 'the dynamic config'} can override ${info.configSource}. Re-run with --resolve to check the real values.`));
-  }
-  console.log(out.join('\n'));
+
+  return errors.length || (o.strict && warnings.length) ? 1 : 0;
 }
 
-process.exit(errors.length || (o.strict && warnings.length) ? 1 : 0);
+process.exitCode = main(process.argv.slice(2));

@@ -73,6 +73,40 @@ export function stripComments(text) {
   return out;
 }
 
+/**
+ * Replace // and /* *\/ comments in JS / TS source with spaces. Every character keeps
+ * its index and its line, so matches found afterwards still point at the right place.
+ * Strings and template literals are left alone ("https://…" is not a comment).
+ */
+export function blankJsComments(text) {
+  let out = '';
+  let quote = null;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    const n = text[i + 1];
+    if (quote) {
+      out += c;
+      if (c === '\\') { out += n ?? ''; i++; }
+      else if (c === quote || (c === '\n' && quote !== '`')) quote = null; // ' and " never span lines
+    } else if (c === '"' || c === "'" || c === '`') {
+      quote = c; out += c;
+    } else if (c === '\\') {
+      out += c + (n ?? ''); i++; // an escaped "/" inside a regex literal: /https?:\/\//
+    } else if (c === '/' && n === '/') {
+      while (i < text.length && text[i] !== '\n') { out += text[i] === '\r' ? '\r' : ' '; i++; }
+      i--;
+    } else if (c === '/' && n === '*') {
+      const end = text.indexOf('*/', i + 2);
+      const stop = end === -1 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n\r]/g, ' ');
+      i = stop - 1;
+    } else {
+      out += c;
+    }
+  }
+  return out;
+}
+
 const stripXmlComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '');
 
 /** Drop trailing commas before } or ], string-aware. */
@@ -99,6 +133,7 @@ function stripTrailingCommas(text) {
 
 /** JSON with comments and trailing commas (used for eas.json). */
 export function parseJson5ish(text) {
+  text = String(text).replace(/^\uFEFF/, '');
   try {
     return JSON.parse(text);
   } catch {
@@ -106,8 +141,12 @@ export function parseJson5ish(text) {
   }
 }
 
-/** Full JSON5, which is what Expo reads app.json / app.config.json with. */
+/**
+ * Full JSON5, which is what Expo reads app.json / app.config.json with, and what
+ * EAS CLI falls back to for eas.json. A leading UTF-8 BOM is accepted.
+ */
 function parseAppJson(text) {
+  text = String(text).replace(/^\uFEFF/, '');
   try {
     return JSON.parse(text);
   } catch {
@@ -230,11 +269,12 @@ function walkSources(dir, onFile) {
 /**
  * Hard-coded EAS project IDs in one source file: `projectId: '<uuid>'` values, constants
  * that a `projectId:` refers to, and constants named like an EAS env key.
- * Returns [{ line, id }] for every one, whatever its value.
+ * Comments are not searched. Returns [{ line, id }] for every one, whatever its value.
  */
 export function findHardCodedProjectIds(text) {
   if (!/projectId|PROJECT_ID/.test(text)) return [];
-  const lines = text.split('\n');
+  const lines = text.split('\n'); // the original text: the ignore marker is itself a comment
+  text = blankJsComments(text);
   const lineOf = (index) => text.slice(0, index).split('\n').length;
   const ignored = (line) => lines[line - 1]?.includes(IGNORE) || (line > 1 && lines[line - 2].includes(IGNORE));
   const found = new Map();
@@ -251,12 +291,18 @@ export function findHardCodedProjectIds(text) {
   return [...found].map(([line, id]) => ({ line, id })).sort((a, b) => a.line - b.line);
 }
 
+/**
+ * dependencies + devDependencies of the project's package.json. `error` is set when the
+ * file exists but cannot be used: the installed packages are then unknown, not "none".
+ */
 function deps(dir) {
+  if (!fs.existsSync(path.join(dir, 'package.json'))) return { all: {}, error: null };
   try {
     const pkg = readJson(dir, 'package.json');
-    return { ...pkg.dependencies, ...pkg.devDependencies };
-  } catch {
-    return {};
+    const part = (v) => (isObject(v) ? v : {});
+    return { all: { ...part(pkg.dependencies), ...part(pkg.devDependencies) }, error: null };
+  } catch (err) {
+    return { all: {}, error: err.message };
   }
 }
 
@@ -298,7 +344,40 @@ const setting = (body, key) => {
   return v ?? null;
 };
 
-/** Bundle identifiers and marketing versions of the app target(s) in an iOS project. */
+const MARKETING_VERSION_REF = /^\$[({]MARKETING_VERSION[)}]$/;
+
+/**
+ * CFBundleShortVersionString of an Info.plist under ios/. `candidates` are paths relative
+ * to ios/ (an INFOPLIST_FILE build setting, or <Target>/Info.plist); the first that exists is read.
+ * Returns { file, value } (value null when the key is absent), or null when no plist was found.
+ */
+function iosPlistVersion(dir, iosDir, candidates) {
+  for (const c of candidates) {
+    if (!c) continue;
+    const rel = c.replace(/^\$[({](?:SRCROOT|PROJECT_DIR)[)}]\//, '');
+    if (isVariable(rel)) continue;
+    const file = path.resolve(iosDir, rel);
+    let text;
+    try { text = stripXmlComments(fs.readFileSync(file, 'utf8')); } catch { continue; }
+    const value = text.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]*)<\/string>/)?.[1].trim() ?? null;
+    return { file: path.relative(dir, file), value };
+  }
+  return null;
+}
+
+/**
+ * The version an app target ships with. `expo prebuild` writes it into Info.plist
+ * (CFBundleShortVersionString) and leaves MARKETING_VERSION alone, so the plist is read first;
+ * MARKETING_VERSION counts when the plist refers to it, has no version, or cannot be found.
+ * Returns { version, file, key }, or null when the value is not a literal.
+ */
+function iosVersionSource(plist, marketingVersion, pbxFile) {
+  if (plist?.value && !isVariable(plist.value)) return { version: plist.value, file: plist.file, key: 'CFBundleShortVersionString' };
+  if (plist?.value && !MARKETING_VERSION_REF.test(plist.value)) return null; // some other build variable
+  return marketingVersion ? { version: marketingVersion, file: pbxFile, key: 'MARKETING_VERSION' } : null;
+}
+
+/** Bundle identifiers and versions of the app target(s) in an iOS project. */
 function iosNative(dir) {
   const iosDir = path.join(dir, 'ios');
   if (!fs.existsSync(iosDir)) return null;
@@ -310,6 +389,12 @@ function iosNative(dir) {
   if (!fs.existsSync(pbx)) return null;
   const text = fs.readFileSync(pbx, 'utf8');
   const objects = pbxObjects(text);
+  const rel = path.relative(dir, pbx);
+  const projectName = proj.slice(0, -'.xcodeproj'.length);
+  const versionSources = [];
+  const addVersion = (src) => {
+    if (src && !versionSources.some((v) => v.version === src.version && v.file === src.file && v.key === src.key)) versionSources.push(src);
+  };
   const targets = [];
   for (const [, o] of objects) {
     if (o.isa !== 'PBXNativeTarget') continue;
@@ -324,26 +409,29 @@ function iosNative(dir) {
       if (!c) continue;
       const bundleId = setting(c.body, 'PRODUCT_BUNDLE_IDENTIFIER');
       const version = setting(c.body, 'MARKETING_VERSION');
+      const marketing = version && !isVariable(version) ? version : null;
+      addVersion(iosVersionSource(iosPlistVersion(dir, iosDir, [setting(c.body, 'INFOPLIST_FILE'), `${name}/Info.plist`, `${projectName}/Info.plist`]), marketing, rel));
       configs.push({
         name: c.body.match(/\n\s*name\s*=\s*"?([^";]+)"?;\s*$/)?.[1] ?? setting(c.body, 'name') ?? '?',
         bundleId: bundleId && !isVariable(bundleId) ? bundleId : null,
-        version: version && !isVariable(version) ? version : null,
+        version: marketing,
       });
     }
     targets.push({ name, configs });
   }
-  const rel = path.relative(dir, pbx);
   if (targets.length) {
     const ids = [...new Set(targets.flatMap((t) => t.configs.map((c) => c.bundleId).filter(Boolean)))];
-    const versions = [...new Set(targets.flatMap((t) => t.configs.map((c) => c.version).filter(Boolean)))];
-    return { file: rel, structured: true, targets, ids, versions };
+    return { file: rel, structured: true, targets, ids, versions: [...new Set(versionSources.map((v) => v.version))], versionSources };
   }
   // Not a full Xcode project (no PBXNativeTarget found): fall back to a flat scan.
   const ids = new Set();
-  const versions = new Set();
+  const marketing = new Set();
   for (const m of text.matchAll(/PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/g)) if (!isVariable(m[1])) ids.add(m[1]);
-  for (const m of text.matchAll(/MARKETING_VERSION = "?([^";]+)"?;/g)) if (!isVariable(m[1])) versions.add(m[1]);
-  return { file: rel, structured: false, targets: [], ids: [...ids], versions: [...versions] };
+  for (const m of text.matchAll(/MARKETING_VERSION = "?([^";]+)"?;/g)) if (!isVariable(m[1])) marketing.add(m[1]);
+  const plist = iosPlistVersion(dir, iosDir, [...[...text.matchAll(/INFOPLIST_FILE = "?([^";]+)"?;/g)].map((m) => m[1]), `${projectName}/Info.plist`]);
+  if (marketing.size) for (const v of marketing) addVersion(iosVersionSource(plist, v, rel));
+  else addVersion(iosVersionSource(plist, null, rel));
+  return { file: rel, structured: false, targets: [], ids: [...ids], versions: [...new Set(versionSources.map((v) => v.version))], versionSources };
 }
 
 /** Values from ios/<App>/Supporting/Expo.plist (expo-updates native config). */
@@ -379,7 +467,11 @@ function gradleBlock(text, name) {
   return m ? block(text, m.index + m[0].length - 1, '"\'') : null;
 }
 
-const gradleLiteral = (text, key) => text?.match(new RegExp(`\\b${key}\\s*=?\\s*["']([^"']+)["']`))?.[1] ?? null;
+// A setting is the first word of a statement: `applicationId "x"`, `applicationId = "x"`,
+// `applicationId("x")`. The quoted word in `buildConfigField "String", "applicationId", …` is not one.
+const GRADLE_STATEMENT = '(?:^|[\\n;{])[ \\t]*';
+const gradleLiteral = (text, key) => text?.match(new RegExp(`${GRADLE_STATEMENT}${key}\\s*(?:=\\s*|\\(\\s*)?["']([^"'\\n]+)["']`))?.[1] ?? null;
+const gradleSets = (text, key) => text != null && new RegExp(`${GRADLE_STATEMENT}${key}\\b`).test(text);
 
 function androidNative(dir) {
   for (const f of ['build.gradle', 'build.gradle.kts']) {
@@ -389,7 +481,7 @@ function androidNative(dir) {
     // Only defaultConfig: an applicationId inside productFlavors belongs to that flavor.
     const defaultConfig = gradleBlock(text, 'defaultConfig');
     let appId = gradleLiteral(defaultConfig, 'applicationId');
-    let appIdIsVariable = !appId && defaultConfig !== null && /\bapplicationId\b/.test(defaultConfig);
+    let appIdIsVariable = !appId && gradleSets(defaultConfig, 'applicationId');
     // "com.acme.${suffix}" / "com.acme.$suffix": a string, but not a literal value.
     if (appId?.includes('$')) { appId = null; appIdIsVariable = true; }
     let versionName = gradleLiteral(defaultConfig, 'versionName');
@@ -508,13 +600,15 @@ export function runChecks(dir, opts = {}) {
     add('warning', 'dynamic-config', `${dynamic} exists, so the values in ${source} may be overridden at build time.`, 'Re-run with --resolve to check the resolved config.', dynamic);
   }
 
-  const d = deps(dir);
+  const { all: d, error: packageJsonError } = deps(dir);
+  // package.json is there but unreadable: what is installed is unknown, not "nothing".
+  const depsKnown = !packageJsonError;
   const easFile = path.join(dir, 'eas.json');
   const hasEasJson = fs.existsSync(easFile);
   const usesEas = hasEasJson || Boolean(d['expo-updates']);
   // app.json without an "expo" object, in a project that does not depend on expo or EAS:
   // React Native's own app.json ({ name, displayName }), not an Expo config.
-  const bare = !opts.resolve && !loaded.hasExpoKey && !d.expo && !usesEas && !dynamic;
+  const bare = !opts.resolve && !loaded.hasExpoKey && depsKnown && !d.expo && !usesEas && !dynamic;
   const ios = iosNative(dir);
   const android = androidNative(dir);
   if (ios) info.iosNative = ios;
@@ -529,6 +623,9 @@ export function runChecks(dir, opts = {}) {
     }
     else add(level, id, message, fix, file);
   };
+  if (packageJsonError) {
+    add('warning', 'invalid-package-json', `${packageJsonError} The installed packages are unknown, so the checks that depend on expo-updates being installed were skipped.`, 'Fix package.json, then run the check again.', 'package.json');
+  }
   if (bare) {
     add('info', 'bare-react-native', `${source} has no "expo" object and "expo" is not a dependency — treating this as a bare React Native project, so slug, projectId, owner and identifier requirements were skipped.`, 'Nothing to do unless this is meant to be an Expo project.', source);
   }
@@ -552,7 +649,9 @@ export function runChecks(dir, opts = {}) {
   if (config.slug == null || config.slug === '') missing('error', 'missing-slug', 'slug is missing.', 'Add a slug that matches the project on expo.dev.', source);
   else if (typeof config.slug !== 'string') add('error', 'invalid-slug', `slug must be a string, but it is ${describeType(config.slug)}.`, 'Use a URL-friendly slug that matches expo.dev.', source);
   else if (!SLUG.test(config.slug)) add('error', 'invalid-slug', `slug "${config.slug}" may only contain letters, numbers, "-" and "_".`, 'Use a URL-friendly slug that matches expo.dev.', source);
-  if (!config.owner) {
+  if (config.owner != null && typeof config.owner !== 'string') {
+    add('error', 'invalid-owner', `owner must be a string, but it is ${describeType(config.owner)}.`, 'Set "owner" to the Expo account or organisation name, or remove it.', source);
+  } else if (!config.owner) {
     missing('info', 'missing-owner', 'owner is not set; Expo uses the account that is logged in.', 'Set "owner" to the Expo account or organisation that owns the project if more than one account builds it.', source);
   }
 
@@ -593,7 +692,11 @@ export function runChecks(dir, opts = {}) {
         add('error', 'updates-url-mismatch', `updates.url points at project ${urlId}, but extra.eas.projectId is ${validProjectId}.`, `Set updates.url to https://u.expo.dev/${validProjectId}.`, source);
       }
     }
-    if (!d['expo-updates']) add('warning', 'updates-url-without-package', 'updates.url is set but expo-updates is not installed.', 'Run `npx expo install expo-updates`, or remove the updates config.', 'package.json');
+    if (depsKnown && !d['expo-updates']) add('warning', 'updates-url-without-package', 'updates.url is set but expo-updates is not installed.', 'Run `npx expo install expo-updates`, or remove the updates config.', 'package.json');
+  }
+  const hasRuntimeVersion = [config.runtimeVersion, config.ios?.runtimeVersion, config.android?.runtimeVersion].some((v) => v != null);
+  if (depsKnown && !d['expo-updates'] && updatesEnabled && hasRuntimeVersion && !updatesUrl) {
+    add('warning', 'runtime-version-without-package', 'runtimeVersion is set but expo-updates is not installed.', 'Run `npx expo install expo-updates`, or remove runtimeVersion.', 'package.json');
   }
   if (d['expo-updates'] && updatesEnabled) {
     if (rawUpdatesUrl === undefined) missing('warning', 'updates-missing-url', 'expo-updates is installed but updates.url is not set.', 'Run `eas update:configure`.', source);
@@ -638,9 +741,9 @@ export function runChecks(dir, opts = {}) {
     else if (!bare) add('info', 'missing-eas-json', 'eas.json not found — treating this as a project that does not build with EAS.', 'Run `eas build:configure` if you build with EAS.');
   } else {
     try {
-      eas = readJson(dir, 'eas.json');
+      eas = readJson(dir, 'eas.json', parseAppJson);
     } catch (err) {
-      add('error', 'invalid-eas-json', err.message, 'Fix the file (comments and trailing commas are fine).', 'eas.json');
+      add('error', 'invalid-eas-json', err.message, 'Fix the file (JSON5 is accepted, as in EAS CLI: comments, trailing commas, unquoted keys, single quotes).', 'eas.json');
     }
   }
   if (eas) {
@@ -672,17 +775,56 @@ export function runChecks(dir, opts = {}) {
     };
     checkExtends('build', profiles);
     checkExtends('submit', submit);
-    // The default profile and everything it extends: a mismatch there ships to the store.
-    const shipping = new Set();
-    for (let cur = DEFAULT_BUILD_PROFILE; cur !== null && Object.hasOwn(profiles, cur) && !shipping.has(cur); cur = parentOf(profiles, cur)) shipping.add(cur);
-    for (const [name, p] of Object.entries(profiles)) {
-      for (const [key, value] of Object.entries(isObject(p?.env) ? p.env : {})) {
-        if (!EAS_ENV_KEYS.has(key) || typeof value !== 'string') continue;
-        const id = value.match(UUID)?.[0];
-        if (validProjectId && id && !sameId(id, validProjectId)) {
-          const level = shipping.has(name) ? 'error' : 'warning';
-          add(level, 'env-project-id-mismatch', `build profile "${name}" sets ${key}=${id}, but extra.eas.projectId is ${validProjectId}.`, level === 'error' ? 'Use the same project ID everywhere — push tokens and updates are tied to it.' : 'Fine if this profile deliberately targets a separate EAS project (app variants); otherwise use the same project ID everywhere.', 'eas.json');
+    // The env a build really gets, as EAS CLI resolves it: the `extends` chain merged child
+    // over parent, then the profile's `ios` / `android` block on top. A value is reported where
+    // it is written, with the profiles and platforms it reaches.
+    const PLATFORMS = ['ios', 'android'];
+    const chainOf = (name) => {
+      const chain = [];
+      for (let cur = name; cur !== null && Object.hasOwn(profiles, cur) && !chain.includes(cur); cur = parentOf(profiles, cur)) chain.unshift(cur);
+      return chain; // root parent first
+    };
+    const effectiveEnv = (name, platform) => {
+      const env = new Map();
+      const layer = (profile, block) => {
+        const p = profiles[profile];
+        const vars = block ? p?.[block]?.env : p?.env;
+        for (const [key, value] of Object.entries(isObject(vars) ? vars : {})) env.set(key, { value, profile, block });
+      };
+      const chain = chainOf(name);
+      for (const profile of chain) layer(profile, null);
+      for (const profile of chain) layer(profile, platform);
+      return env;
+    };
+    const hasChildren = new Set(Object.keys(profiles).map((name) => parentOf(profiles, name)).filter((p) => p !== null));
+    const wrong = new Map(); // where the value is written → the builds it reaches
+    for (const name of validProjectId ? Object.keys(profiles) : []) {
+      for (const platform of PLATFORMS) {
+        for (const [key, { value, profile, block }] of effectiveEnv(name, platform)) {
+          if (!EAS_ENV_KEYS.has(key) || typeof value !== 'string') continue;
+          const id = value.match(UUID)?.[0];
+          if (!id || sameId(id, validProjectId)) continue;
+          const where = JSON.stringify([profile, block, key]);
+          if (!wrong.has(where)) wrong.set(where, { profile, block, key, id, reaches: new Map() });
+          const reaches = wrong.get(where).reaches;
+          reaches.set(name, [...(reaches.get(name) ?? []), platform]);
         }
+      }
+    }
+    for (const { profile, block, key, id, reaches } of wrong.values()) {
+      const builds = [...reaches].map(([name, platforms]) => `"${name}"${platforms.length < PLATFORMS.length ? ` (${platforms.join(', ')})` : ''}`);
+      const others = [...reaches.keys()].filter((name) => name !== profile);
+      const what = `build profile "${profile}" sets ${key}=${id}${block ? ` in its ${block} env` : ''}, but extra.eas.projectId is ${validProjectId}.`;
+      // Worth spelling out when the value travels to other profiles, or covers one platform only.
+      const reach = others.length || (!block && reaches.get(profile).length < PLATFORMS.length) ? ` It applies to ${builds.join(', ')} builds.` : '';
+      // Only the profile itself gets the value, and every profile that extends it sets its own.
+      const overridden = others.length === 0 && hasChildren.has(profile);
+      if (reaches.has(DEFAULT_BUILD_PROFILE)) {
+        add('error', 'env-project-id-mismatch', `${what}${reach}`, 'Use the same project ID everywhere — push tokens and updates are tied to it.', 'eas.json');
+      } else if (overridden) {
+        add('info', 'env-project-id-mismatch', `${what} Every profile that extends "${profile}" sets its own value, so this one only applies if you build "${profile}" itself.`, `Remove it from "${profile}" if that profile is never built on its own.`, 'eas.json');
+      } else {
+        add('warning', 'env-project-id-mismatch', `${what}${reach}`, 'Fine if this profile deliberately targets a separate EAS project (app variants); otherwise use the same project ID everywhere.', 'eas.json');
       }
     }
   }
@@ -735,9 +877,29 @@ export function runChecks(dir, opts = {}) {
       add('error', 'ios-native-bundle-id-mismatch', `ios.bundleIdentifier is "${validIosId}" but the Xcode project uses ${ios.ids.map((x) => `"${x}"`).join(', ')}.`, iosFix, ios.file);
     }
   }
-  const version = typeof config.version === 'string' && config.version ? config.version : null;
-  if (ios && eas?.cli?.appVersionSource === 'local' && version && ios.versions.length && !ios.versions.some((v) => sameVersion(v, version))) {
-    add('warning', 'ios-version-mismatch', `version is ${version} but the Xcode project's MARKETING_VERSION is ${ios.versions.join(', ')}.`, 'With appVersionSource "local", keep them in sync (or run prebuild).', ios.file);
+  // Same lookup as Expo's prebuild: a platform's own version wins over the top-level one.
+  const versionFor = (platform) => {
+    for (const [name, v] of [[`${platform}.version`, config[platform]?.version], ['version', config.version]]) {
+      if (v == null || v === '') continue;
+      if (typeof v !== 'string') {
+        if (!issues.some((i) => i.id === 'invalid-version' && i.message.startsWith(`${name} `))) {
+          add('error', 'invalid-version', `${name} must be a string, but it is ${describeType(v)}.`, 'Write the version in quotes, e.g. "1.2.0".', source);
+        }
+        return null;
+      }
+      return { name, value: v };
+    }
+    return null;
+  };
+  const iosVersion = versionFor('ios');
+  const androidVersion = versionFor('android');
+  if (ios && eas?.cli?.appVersionSource === 'local' && iosVersion && ios.versionSources.length && !ios.versionSources.some((v) => sameVersion(v.version, iosVersion.value))) {
+    const fromPlist = ios.versionSources.filter((v) => v.key === 'CFBundleShortVersionString');
+    const shown = fromPlist.length ? fromPlist : ios.versionSources;
+    const values = [...new Set(shown.map((v) => v.version))].join(', ');
+    const files = [...new Set(shown.map((v) => v.file))];
+    const where = fromPlist.length ? `CFBundleShortVersionString in ${files.join(', ')}` : 'the Xcode project\'s MARKETING_VERSION';
+    add('warning', 'ios-version-mismatch', `${iosVersion.name} is ${iosVersion.value} but ${where} is ${values}.`, 'With appVersionSource "local", keep them in sync (or run prebuild).', files[0]);
   }
   if (android) {
     if (android.flavors.length) {
@@ -748,8 +910,8 @@ export function runChecks(dir, opts = {}) {
     } else if (validAndroidId && android.appIdIsVariable) {
       add('info', 'android-application-id-variable', 'android/app sets applicationId from a variable, so it was not compared with android.package.', 'Make sure the value it resolves to matches.', android.file);
     }
-    if (eas?.cli?.appVersionSource === 'local' && version && android.versionName && !sameVersion(android.versionName, version)) {
-      add('warning', 'android-version-mismatch', `version is ${version} but android/app versionName is ${android.versionName}.`, 'With appVersionSource "local", keep them in sync (or run prebuild).', android.file);
+    if (eas?.cli?.appVersionSource === 'local' && androidVersion && android.versionName && !sameVersion(android.versionName, androidVersion.value)) {
+      add('warning', 'android-version-mismatch', `${androidVersion.name} is ${androidVersion.value} but android/app versionName is ${android.versionName}.`, 'With appVersionSource "local", keep them in sync (or run prebuild).', android.file);
     }
   }
 
