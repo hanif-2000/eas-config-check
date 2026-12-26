@@ -99,14 +99,37 @@ npx eas-config-check                # current directory
 npx eas-config-check apps/mobile    # monorepo package
 npx eas-config-check --resolve      # evaluate app.config.js / app.config.ts with your project's Expo CLI
 npx eas-config-check --strict       # fail on warnings too
+npx eas-config-check --profile preview   # only the "preview" build profile of eas.json
 npx eas-config-check --json
+npx eas-config-check --markdown     # GitHub-flavoured Markdown, e.g. for a pull request comment
 ```
 
 | Exit code | Meaning |
 | --- | --- |
 | `0` | No errors (warnings allowed unless `--strict`; info never fails) |
 | `1` | Errors found (including an `app.json` / `eas.json` that is broken or is not an object) |
-| `2` | Usage error (unknown option, the path is not a directory), or `--resolve` could not run. The message goes to stderr as plain text, also with `--json` |
+| `2` | Usage error (unknown option, `--json` together with `--markdown`, a `--profile` name that `eas.json` does not have, the path is not a directory), or `--resolve` could not run. The message goes to stderr as plain text, also with `--json` and `--markdown` |
+
+### One build profile: `--profile <name>`
+
+By default every build profile in `eas.json` is checked. `--profile preview` (or `--profile=preview`) limits the per-profile checks to `preview` and the profiles it extends:
+
+- the project-ID env variables are resolved for a `preview` build only. A wrong value that `preview` inherits from a parent is still reported, at the parent where it is written
+- `extends` problems (a parent that does not exist, a loop) are reported for `preview` and its parents only
+
+Everything that is not per build profile is checked as usual: `app.json`, `cli.appVersionSource`, submit profiles, `.env` files, source code and the native projects.
+
+The levels follow the profile you asked for. A wrong project ID is an **error** with `--profile production` and a **warning** with any other profile, the same as in a full run, because a non-production profile may point at a separate EAS project on purpose (app variants). Add `--strict` if a warning should fail the run. One level does change: a wrong value in a parent profile that every child replaces is info in a full run ("only applies if you build that profile itself"); with `--profile` naming that parent it is a warning, since that is the build you asked about.
+
+A name that `eas.json` does not have is a usage error (exit `2`), and the message lists the profiles that exist. So is `--profile` in a project with no `eas.json`.
+
+### Markdown report: `--markdown`
+
+Prints the same findings as a heading, one summary line and a table (level, message, file, fix), with no colour codes. `|` and line breaks inside a value are escaped so the table stays intact. Exit codes are the same as for the text report. `--markdown` and `--json` cannot be combined.
+
+```bash
+npx eas-config-check --markdown >> "$GITHUB_STEP_SUMMARY"
+```
 
 Without `--resolve`, only static `app.config.json` / `app.json` are read (in that order, like `@expo/config`). They are parsed as JSON5, as Expo does: comments, trailing commas, unquoted keys and single-quoted strings are fine.
 
@@ -124,6 +147,8 @@ A dynamic config (`app.config.js` / `app.config.ts` — the two names Expo looks
 - run: npx eas build --platform all --non-interactive
 ```
 
+Or use the GitHub Action below, which also writes the report to the job summary.
+
 ### From code
 
 ```js
@@ -131,9 +156,51 @@ import { runChecks } from 'eas-config-check';
 
 const { issues, info } = runChecks('.');            // a relative path is fine
 const resolved = runChecks('.', { resolve: true }); // runs your app.config.js; throws if it cannot
+const preview = runChecks('.', { profile: 'preview' }); // one eas.json build profile; throws UnknownProfileError for a name that is not there
 ```
 
-Each issue is `{ level, id, message, fix, file }` (`file` is relative to the project, or `"expo config"` for a value that came from `--resolve`). `info.coverage` is `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. `loadAppConfig` and `ConfigFileError` are exported too, and TypeScript types are included.
+Each issue is `{ level, id, message, fix, file }` (`file` is relative to the project, or `"expo config"` for a value that came from `--resolve`). `info.coverage` is `"full"`, `"partial"` (a dynamic config was not evaluated) or `"none"`. With `profile`, `info.profile` is that name and `info.profileChain` lists it with the profiles it extends, root parent first. `loadAppConfig`, `ConfigFileError` and `UnknownProfileError` (it carries `profile` and `profiles`, the names that exist) are exported too, and TypeScript types are included.
+
+## GitHub Action
+
+The repository is also a GitHub Action. It runs the same CLI from the checked-out action, with no install step, and by default adds the Markdown report to the job summary.
+
+```yaml
+name: EAS config
+on: [pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  eas-config-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hanif-2000/eas-config-check@main
+        with:
+          path: .            # the folder that contains app.json
+          strict: true       # fail on warnings too
+          profile: production
+```
+
+| Input | Default | Meaning |
+| --- | --- | --- |
+| `path` | `.` | Project folder (the one that contains `app.json`), relative to the workspace |
+| `strict` | `false` | `true` = fail on warnings too (`--strict`) |
+| `resolve` | `false` | `true` = evaluate `app.config.js` / `.ts` (`--resolve`). This runs project code and needs the project's dependencies installed first |
+| `profile` | | Check only this `eas.json` build profile and the profiles it extends (`--profile`) |
+| `summary` | `true` | `true` = print the report as Markdown and also append it to the job summary. `false` = print the plain text report and leave the summary alone |
+| `args` | | Extra command-line arguments, separated by spaces |
+
+The step ends with the CLI's exit code (see the table above), so it fails the job on errors, and on warnings too with `strict: true`.
+
+Notes:
+
+- **Which ref to use.** The repository has no version tags yet, so the example uses `@main`, which follows the latest commit. For a fixed version, use a full commit SHA instead (`hanif-2000/eas-config-check@<sha>`).
+- The checks run once per step. With `summary: true` that one run prints Markdown, and the same text goes to the log and to the job summary. If `args` contains `--json` or `--markdown`, the output is printed as asked and nothing is written to the summary.
+- It needs Node.js 18 or newer on the runner. GitHub-hosted runners have it; on a self-hosted runner add `actions/setup-node` before this step.
+- Inputs are passed to the script as environment variables and are never pasted into the shell script.
 
 ## Limits
 

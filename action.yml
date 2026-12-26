@@ -1,0 +1,80 @@
+name: eas-config-check
+description: Catch Expo / EAS config mismatches (projectId, bundle IDs, updates URL, eas.json profiles, native projects) before a build.
+author: Hanif Mohammad
+branding:
+  icon: check-circle
+  color: blue
+
+inputs:
+  path:
+    description: Project folder, the one that contains app.json. Relative to the workspace.
+    required: false
+    default: '.'
+  strict:
+    description: Set to "true" to fail on warnings too (--strict).
+    required: false
+    default: 'false'
+  resolve:
+    description: Set to "true" to evaluate app.config.js / app.config.ts with the project's own Expo CLI (--resolve). This runs project code and needs the project's dependencies installed.
+    required: false
+    default: 'false'
+  profile:
+    description: Check only this eas.json build profile and the profiles it extends (--profile).
+    required: false
+    default: ''
+  summary:
+    description: Also write the report to the job summary. With "true" the report is printed as Markdown; with "false" it is the plain text report and nothing is written to the summary.
+    required: false
+    default: 'true'
+  args:
+    description: Extra command-line arguments, separated by spaces. An argument cannot contain a space.
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Run eas-config-check
+      shell: bash
+      # Inputs reach the script as environment variables only. They are never written into the
+      # script text, so a value such as `"; rm -rf ~; "` stays one harmless argument.
+      env:
+        ECC_PATH: ${{ inputs.path }}
+        ECC_STRICT: ${{ inputs.strict }}
+        ECC_RESOLVE: ${{ inputs.resolve }}
+        ECC_PROFILE: ${{ inputs.profile }}
+        ECC_SUMMARY: ${{ inputs.summary }}
+        ECC_ARGS: ${{ inputs.args }}
+      run: |
+        cli="$GITHUB_ACTION_PATH/bin/eas-config-check.js"
+        args=()
+        if [ "$ECC_STRICT" = "true" ]; then args+=(--strict); fi
+        if [ "$ECC_RESOLVE" = "true" ]; then args+=(--resolve); fi
+        if [ -n "$ECC_PROFILE" ]; then args+=("--profile=$ECC_PROFILE"); fi
+        extra=()
+        read -r -d '' -a extra <<< "$ECC_ARGS" || true
+        format=""
+        for a in "${extra[@]}"; do
+          case "$a" in --json|--markdown) format="$a" ;; esac
+        done
+        # A folder name is never read as an option, even if it starts with "-".
+        dir="${ECC_PATH:-.}"
+        case "$dir" in -*) dir="./$dir" ;; esac
+        if [ "$ECC_SUMMARY" != "true" ] || [ -n "$format" ] || [ -z "${GITHUB_STEP_SUMMARY:-}" ]; then
+          # No job summary (or args chose the output format): one run, printed as it is.
+          set +e
+          node "$cli" "${args[@]}" "${extra[@]}" "$dir"
+          code=$?
+          exit "$code"
+        fi
+        # One run only: the Markdown report goes to the log and to the job summary, and the
+        # exit code is the one from that run.
+        report="$(mktemp)"
+        set +e
+        node "$cli" "${args[@]}" "${extra[@]}" --markdown "$dir" > "$report"
+        code=$?
+        set -e
+        cat "$report"
+        if [ -s "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+        rm -f "$report"
+        exit "$code"

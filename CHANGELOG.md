@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+
+- **`--markdown`** prints the report as GitHub-flavoured Markdown: a heading, one summary line and a table with level, message, file and fix. `|` and line breaks in a value are escaped, there are no colour codes, and the exit codes are the same as for the text report. It cannot be combined with `--json` (usage error, exit 2).
+- **`--profile <name>`** limits the per-build-profile checks in `eas.json` (project-ID env variables, `extends`) to that profile and the profiles it extends. Everything else is checked as before. A name that `eas.json` does not have is a usage error (exit 2) and the message lists the profiles that exist. Levels are the ones a full run gives: an error for `production`, a warning for other profiles. The one difference: a wrong value in a parent profile that every child replaces is info in a full run, and a warning when `--profile` names that parent.
+- **API:** `runChecks(dir, { profile })`. The result carries `info.profile` and `info.profileChain`; an unknown name throws the new `UnknownProfileError` (with `profile` and `profiles`). Types are updated.
+- **GitHub Action:** `action.yml` in the repository root, a composite action that runs the CLI. Inputs: `path`, `strict`, `resolve`, `profile`, `summary` (default `true`: the Markdown report is also added to the job summary) and `args`. See "GitHub Action" in the README.
+
+### Changed
+
+- CI also runs on Node.js 24.
+- Without the new options, output and exit codes are the same as in 0.3.5.
+
 ## 0.3.5
 
 A code review of 0.3.4 found false warnings, missed mismatches and one case of cut-off output. All are fixed, each with a regression test.

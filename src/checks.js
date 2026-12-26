@@ -175,6 +175,16 @@ function readJson(dir, rel, parse = parseJson5ish) {
   return json;
 }
 
+/** `profile` names a build profile that eas.json does not have. `profiles` lists the ones it has. */
+export class UnknownProfileError extends Error {
+  constructor(profile, profiles, message) {
+    super(message);
+    this.name = 'UnknownProfileError';
+    this.profile = profile;
+    this.profiles = profiles;
+  }
+}
+
 /** Find the project's own Expo CLI (walks up, so hoisted monorepo installs work). */
 function localExpoCli(dir) {
   try {
@@ -563,10 +573,15 @@ function parseEnvFile(text) {
 /**
  * Run every check.
  * @param {string} dir  Expo project root
- * @param {{resolve?: boolean}} [opts]
+ * @param {{resolve?: boolean, profile?: string}} [opts]  `profile` limits the eas.json build-profile
+ *   checks to that profile and the profiles it extends; an unknown name throws UnknownProfileError.
  */
 export function runChecks(dir, opts = {}) {
   dir = path.resolve(dir);
+  const onlyProfile = opts.profile ?? null;
+  if (onlyProfile !== null && (typeof onlyProfile !== 'string' || onlyProfile === '')) {
+    throw new TypeError('profile must be a non-empty string: the name of an eas.json build profile.');
+  }
   const issues = [];
   const add = (level, id, message, fix, file) => issues.push({ level, id, message, fix, file });
   const info = {};
@@ -737,6 +752,7 @@ export function runChecks(dir, opts = {}) {
   // --- eas.json -------------------------------------------------------------
   let eas = null;
   if (!hasEasJson) {
+    if (onlyProfile !== null) throw new UnknownProfileError(onlyProfile, [], `Build profile "${onlyProfile}" not found: there is no eas.json in ${dir}.`);
     if (usesEas) add('warning', 'missing-eas-json', 'eas.json not found.', 'Run `eas build:configure` if you build with EAS.');
     else if (!bare) add('info', 'missing-eas-json', 'eas.json not found — treating this as a project that does not build with EAS.', 'Run `eas build:configure` if you build with EAS.');
   } else {
@@ -753,9 +769,25 @@ export function runChecks(dir, opts = {}) {
     const profiles = isObject(eas.build) ? eas.build : {};
     const submit = isObject(eas.submit) ? eas.submit : {};
     const parentOf = (set, name) => (typeof set[name]?.extends === 'string' ? set[name].extends : null);
-    const checkExtends = (kind, set) => {
+    const chainOf = (name) => {
+      const chain = [];
+      for (let cur = name; cur !== null && Object.hasOwn(profiles, cur) && !chain.includes(cur); cur = parentOf(profiles, cur)) chain.unshift(cur);
+      return chain; // root parent first
+    };
+    if (onlyProfile !== null && !Object.hasOwn(profiles, onlyProfile)) {
+      const names = Object.keys(profiles);
+      throw new UnknownProfileError(onlyProfile, names, `Build profile "${onlyProfile}" not found in eas.json. ${names.length ? `Profiles that exist: ${names.join(', ')}.` : 'eas.json has no build profiles.'}`);
+    }
+    // With `profile`: the profile and everything it extends. The per-profile checks below
+    // look at these only; the rest of eas.json is left alone.
+    const scope = onlyProfile === null ? Object.keys(profiles) : chainOf(onlyProfile);
+    if (onlyProfile !== null) {
+      info.profile = onlyProfile;
+      info.profileChain = scope;
+    }
+    const checkExtends = (kind, set, names = Object.keys(set)) => {
       const inCycle = new Set();
-      for (const name of Object.keys(set)) {
+      for (const name of names) {
         const parent = parentOf(set, name);
         if (parent !== null && !Object.hasOwn(set, parent)) {
           add('error', 'unknown-extends', `${kind} profile "${name}" extends "${parent}", which does not exist.`, `Add a "${parent}" ${kind === 'build' ? '' : 'submit '}profile or fix the name.`, 'eas.json');
@@ -773,17 +805,12 @@ export function runChecks(dir, opts = {}) {
         }
       }
     };
-    checkExtends('build', profiles);
+    checkExtends('build', profiles, scope);
     checkExtends('submit', submit);
     // The env a build really gets, as EAS CLI resolves it: the `extends` chain merged child
     // over parent, then the profile's `ios` / `android` block on top. A value is reported where
     // it is written, with the profiles and platforms it reaches.
     const PLATFORMS = ['ios', 'android'];
-    const chainOf = (name) => {
-      const chain = [];
-      for (let cur = name; cur !== null && Object.hasOwn(profiles, cur) && !chain.includes(cur); cur = parentOf(profiles, cur)) chain.unshift(cur);
-      return chain; // root parent first
-    };
     const effectiveEnv = (name, platform) => {
       const env = new Map();
       const layer = (profile, block) => {
@@ -798,7 +825,10 @@ export function runChecks(dir, opts = {}) {
     };
     const hasChildren = new Set(Object.keys(profiles).map((name) => parentOf(profiles, name)).filter((p) => p !== null));
     const wrong = new Map(); // where the value is written → the builds it reaches
-    for (const name of validProjectId ? Object.keys(profiles) : []) {
+    // With `profile`, only the env of that one build is resolved (it already holds what the
+    // profile inherits), so "reaches" is that profile alone.
+    const built = onlyProfile === null ? Object.keys(profiles) : [onlyProfile];
+    for (const name of validProjectId ? built : []) {
       for (const platform of PLATFORMS) {
         for (const [key, { value, profile, block }] of effectiveEnv(name, platform)) {
           if (!EAS_ENV_KEYS.has(key) || typeof value !== 'string') continue;
@@ -818,7 +848,8 @@ export function runChecks(dir, opts = {}) {
       // Worth spelling out when the value travels to other profiles, or covers one platform only.
       const reach = others.length || (!block && reaches.get(profile).length < PLATFORMS.length) ? ` It applies to ${builds.join(', ')} builds.` : '';
       // Only the profile itself gets the value, and every profile that extends it sets its own.
-      const overridden = others.length === 0 && hasChildren.has(profile);
+      // Not with `profile`: the caller then asked about a build of exactly this profile.
+      const overridden = onlyProfile === null && others.length === 0 && hasChildren.has(profile);
       if (reaches.has(DEFAULT_BUILD_PROFILE)) {
         add('error', 'env-project-id-mismatch', `${what}${reach}`, 'Use the same project ID everywhere — push tokens and updates are tied to it.', 'eas.json');
       } else if (overridden) {
