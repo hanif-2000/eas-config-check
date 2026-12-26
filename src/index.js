@@ -1,1 +1,1 @@
-export { runChecks, loadAppConfig, ConfigFileError } from './checks.js';
+export { runChecks, loadAppConfig, ConfigFileError, UnknownProfileError } from './checks.js';
